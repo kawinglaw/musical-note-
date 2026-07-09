@@ -1,0 +1,1552 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="h-full bg-black">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monochrome ASCII Staff Nebula - Absolute Multi-Modal Control</title>
+    <!-- 引入 Tailwind CSS 用于极简高对比度 UI 设计 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 FontAwesome 图标库 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- 引入等宽科幻字体，强化复古感 -->
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Share Tech Mono', monospace;
+            overflow: hidden;
+            user-select: none;
+            background-color: #000000;
+        }
+        .scanlines {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(
+                rgba(18, 16, 16, 0) 50%, 
+                rgba(255, 255, 255, 0.08) 50%
+            );
+            background-size: 100% 4px;
+            z-index: 20;
+            pointer-events: none;
+        }
+        .retro-glow {
+            text-shadow: 0 0 8px rgba(255, 255, 255, 0.8), 0 0 15px rgba(255, 255, 255, 0.3);
+        }
+        .white-border {
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.15), inset 0 0 10px rgba(255, 255, 255, 0.05);
+            transition: all 0.2s ease-in-out;
+        }
+        .white-border-active {
+            border-color: rgba(255, 255, 255, 0.9) !important;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.4), inset 0 0 15px rgba(255, 255, 255, 0.15);
+        }
+        ::-webkit-scrollbar {
+            display: none;
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: #111;
+            border: 1px solid #666;
+            height: 4px;
+            border-radius: 2px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 12px;
+            height: 12px;
+            background: #fff;
+            border-radius: 0%;
+            cursor: pointer;
+            box-shadow: 0 0 5px #fff;
+        }
+        /* 摄像头源：隐藏但保持解码，供 MediaPipe、雷达画布与 3D 视频纹理使用 */
+        #webcam-video {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            pointer-events: none;
+            overflow: hidden;
+        }
+        /* 全景脸部叠加模式：视频作为 3D 场景背景纹理，3D 画布直接渲染粒子 */
+        #canvas-container.face-mode-overlay {
+            z-index: 10;
+        }
+        #canvas-container.face-mode-overlay canvas {
+            background: transparent !important;
+        }
+        #face-vignette {
+            background:
+                radial-gradient(circle at 50% 45%, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.72) 100%),
+                rgba(0,0,0,0.18);
+        }
+        #face-vignette.active {
+            opacity: 1 !important;
+        }
+        #hand-bones-overlay.active {
+            opacity: 1 !important;
+        }
+    </style>
+
+    <!-- 引入 Three.js 核心库 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <!-- 引入 MediaPipe 库 (常规 <script> 方式引入全局变量) -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body class="relative w-full h-full text-gray-100">
+
+    <!-- STREAMING_CHUNK: Applying CRT Filter -->
+    <div class="scanlines"></div>
+
+    <!-- 全屏 3D 渲染容器 -->
+    <div id="canvas-container" class="absolute inset-0 z-0"></div>
+
+    <!-- 全景脸部模式：暗角/压暗滤镜层（置于视频与 3D 粒子之间） -->
+    <div id="face-vignette" class="fixed inset-0 pointer-events-none z-[1] opacity-0 transition-opacity duration-500"></div>
+
+    <!-- 全景脸部模式：全屏手部骨骼叠加画布 -->
+    <canvas id="hand-bones-overlay" class="fixed inset-0 pointer-events-none z-[15] opacity-0 transition-opacity duration-400"></canvas>
+
+    <!-- 引导面板 -->
+    <div id="loading-overlay" class="absolute inset-0 bg-black z-50 flex flex-col items-center justify-center p-6 text-center">
+        <div class="max-w-md w-full bg-black border border-white/40 rounded-none p-8 white-border flex flex-col items-center space-y-6">
+            <div class="text-6xl text-white retro-glow animate-pulse">
+                <i class="fa-solid fa-gauge-high"></i>
+            </div>
+            <h1 class="text-2xl font-bold tracking-widest text-white uppercase retro-glow">MONOCHROME STAFF NEBULA</h1>
+            <p class="text-[11px] text-gray-400 leading-relaxed font-mono">
+                手绘级贝塞尔高音谱号、垂直平行五线谱、极简 HUD 与骨骼镜像对齐已全面重构。
+            </p>
+
+            <div class="w-full text-left font-mono space-y-2 text-xs border-t border-b border-white/20 py-4 my-2">
+                <div class="flex items-center justify-between">
+                    <span>1. WebGL 3D 椭圆粒子引擎</span>
+                    <span id="load-step-1" class="text-gray-400"><i class="fa-solid fa-spinner animate-spin"></i> 载入中...</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span>2. MediaPipe 视觉骨骼分析仪</span>
+                    <span id="load-step-2" class="text-gray-600">挂起</span>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span>3. 连接本地视频传感捕获</span>
+                    <span id="load-step-3" class="text-gray-600">挂起</span>
+                </div>
+            </div>
+
+            <button id="start-btn" disabled class="w-full bg-neutral-900 border border-white/30 text-neutral-400 py-3 px-6 hover:bg-neutral-800 transition duration-300 disabled:opacity-40 disabled:cursor-not-allowed font-semibold tracking-widest text-xs uppercase">
+                等待交互引擎加载...
+            </button>
+            <p class="text-[9px] text-gray-500 italic">提示：体验包含 125BPM Techno 实时合成音乐，点击上方按钮激活。</p>
+        </div>
+    </div>
+
+    <!-- STREAMING_CHUNK: Setting Up HUD overlay -->
+    <div class="absolute inset-x-0 top-0 p-4 z-30 pointer-events-none flex justify-between items-start">
+        <!-- 左上：控制阻力拉杆 -->
+        <div class="flex flex-col space-y-2 pointer-events-auto">
+            <div id="hud-damping-panel" class="bg-black/90 border border-white/20 p-3 rounded-none white-border white-border-active max-w-[200px]">
+                <div class="flex items-center justify-between border-b border-white/20 pb-2 mb-2">
+                    <span class="text-white font-bold uppercase text-[10px] tracking-wider retro-glow"><i class="fa-solid fa-sliders mr-1.5"></i>CONTROL DAMPING</span>
+                </div>
+                <div class="space-y-2">
+                    <div class="flex justify-between text-[10px] font-mono">
+                        <span class="text-gray-500">RESISTANCE</span>
+                        <span id="damping-value" class="text-white font-bold">80%</span>
+                    </div>
+                    <input type="range" id="damping-ctrl" min="0" max="100" value="80" class="w-full">
+                    <div class="flex justify-between text-[8px] text-gray-500 font-mono uppercase">
+                        <span>Loose</span>
+                        <span>Tight</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 左上：传感器数值与交互状态 -->
+            <div id="hud-telemetry-panel" class="bg-black/90 border border-white/20 p-4 rounded-none white-border max-w-xs pointer-events-auto flex flex-col space-y-3">
+            <div class="flex items-center space-x-2 border-b border-white/20 pb-2">
+                <span class="inline-block w-2.5 h-2.5 bg-white animate-ping"></span>
+                <span class="text-white font-bold uppercase text-[11px] tracking-wider retro-glow">SYSTEM TELEMETRY</span>
+            </div>
+            <div class="space-y-1 text-xs font-mono">
+                <div class="flex justify-between">
+                    <span class="text-gray-500">CAMERA STATE:</span>
+                    <span id="stat-cam-status" class="text-white">STANDBY</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500">ORBIT RADIUS:</span>
+                    <span id="stat-orbit-radius" class="text-white">0.00m</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500">CAM AZIMUTH (θ):</span>
+                    <span id="stat-cam-angle-theta" class="text-white">0.00°</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500">CAM ELEVATION (φ):</span>
+                    <span id="stat-cam-angle-phi" class="text-white">0.00°</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500">HAND ROLL (ψ):</span>
+                    <span id="stat-hand-roll" class="text-white">0.0°</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500">HAND STATUS:</span>
+                    <span id="stat-hand-detected" class="text-neutral-500">UNTRACKED</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500">GESTURE INTENT:</span>
+                    <span id="stat-gesture" class="text-white bg-neutral-900 px-1">NONE</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-gray-500">TECHNO SYNTH:</span>
+                    <span class="text-white">125 BPM SYNC</span>
+                </div>
+            </div>
+            
+            <button id="reset-view-btn" class="w-full bg-white text-black py-1 px-3 hover:bg-neutral-200 transition duration-150 font-bold tracking-wider text-[10px] uppercase rounded-none border border-black pointer-events-auto">
+                <i class="fa-solid fa-arrows-rotate mr-1"></i> RESET VIEW (重置正面视角)
+            </button>
+            
+            <div class="border-t border-white/10 pt-2 space-y-2 text-[10px]">
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-500">TECHNO VOL:</span>
+                    <input type="range" id="volume-ctrl" min="0" max="100" value="30" class="w-24">
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-gray-500">PIXEL DENSITY:</span>
+                    <span class="text-white font-bold">25,000+ DOTS</span>
+                </div>
+            </div>
+        </div>
+        </div>
+
+        <!-- STREAMING_CHUNK: Drawing Face & Radar Combination -->
+        <!-- 右上：摄像头人脸骨骼融合小窗 -->
+        <div class="flex flex-col items-end space-y-2">
+            <div class="bg-black/90 border border-white/20 p-1 rounded-none white-border pointer-events-auto relative">
+                <!-- 隐藏的原始视频源，我们把它的图像拿到 Canvas 里画，以便实现灰度滤镜、人脸和骨骼的一体融合 -->
+                <video id="webcam-video" autoplay playsinline class="w-[160px] h-[120px] transform scale-x-[-1]"></video>
+                <!-- 人脸 + 骨骼雷达一体化画布 -->
+                <canvas id="hand-radar-canvas" width="160" height="120" class="w-[160px] h-[120px] bg-neutral-950 border border-white/10" style="filter: grayscale(1) contrast(1.4) brightness(0.9);"></canvas>
+                <div class="absolute bottom-2 left-2 bg-black/80 px-1 py-0.5 rounded-none text-[8px] text-white border border-white/20 font-mono">
+                    <span>LIVE_VISION_PROJ</span>
+                </div>
+                <!-- 全景脸部叠加切换按钮 -->
+                <button id="face-mode-btn" class="absolute top-1 right-1 bg-black/80 hover:bg-white hover:text-black text-white px-1.5 py-0.5 rounded-none text-[8px] border border-white/20 font-mono transition-colors pointer-events-auto">
+                    <i class="fa-solid fa-expand mr-1"></i>FACE
+                </button>
+            </div>
+            
+            <div id="gesture-hud-badge" class="bg-black border border-white/40 text-neutral-400 px-3 py-1.5 rounded-none font-mono text-[9px] uppercase font-bold tracking-widest text-center shadow-lg transition-all duration-300 pointer-events-auto">
+                <i class="fa-solid fa-user-slash mr-1"></i> WAIT_USER_LOCKED
+            </div>
+        </div>
+    </div>
+
+    <!-- 底部：极简极客面板 -->
+    <div class="absolute bottom-6 inset-x-0 mx-auto max-w-xl z-30 pointer-events-none px-4">
+        <div class="bg-black/90 border border-white/20 p-4 rounded-none white-border flex flex-col space-y-3 pointer-events-auto">
+            <div class="flex items-center justify-between border-b border-white/15 pb-1.5">
+                <span class="text-xs font-bold text-white tracking-widest uppercase retro-glow"><i class="fa-solid fa-crosshairs mr-1.5"></i> 1:1 绝对手势追踪物理指南</span>
+                <span class="text-[9px] text-gray-500 font-mono">STYLE: MINIMALIST HUD</span>
+            </div>
+            <div class="grid grid-cols-4 gap-3 text-center text-[11px] font-mono">
+                <!-- 3D 旋转控制 -->
+                <div id="guide-card-rotate" class="p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]">
+                    <div class="w-7 h-7 border border-white/30 flex items-center justify-center text-white mb-1.5 text-xs">
+                        <i class="fa-solid fa-arrows-to-dot"></i>
+                    </div>
+                    <span class="font-bold text-white uppercase text-[10px]">轻松手势巡航</span>
+                </div>
+                <!-- 握拳拉远 -->
+                <div id="guide-card-fist" class="p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]">
+                    <div class="w-7 h-7 border border-white/30 flex items-center justify-center text-white mb-1.5 text-xs">
+                        <i class="fa-solid fa-hand-fist"></i>
+                    </div>
+                    <span class="font-bold text-white uppercase text-[10px]">闭合拳头拉远</span>
+                </div>
+                <!-- 张开靠近 -->
+                <div id="guide-card-open" class="p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]">
+                    <div class="w-7 h-7 border border-white/30 flex items-center justify-center text-white mb-1.5 text-xs">
+                        <i class="fa-solid fa-hand"></i>
+                    </div>
+                    <span class="font-bold text-white uppercase text-[10px]">海星张开靠近</span>
+                </div>
+                <!-- 捏合平移 -->
+                <div id="guide-card-pan" class="p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]">
+                    <div class="w-7 h-7 border border-white/30 flex items-center justify-center text-white mb-1.5 text-xs">
+                        <i class="fa-solid fa-up-down-left-right"></i>
+                    </div>
+                    <span class="font-bold text-white uppercase text-[10px]">捏合拖拽平移</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- STREAMING_CHUNK: Developing Techno Drum & Bass Synthesizer -->
+    <script>
+        const state = {
+            loaded: {
+                three: false,
+                mediapipe: false,
+                camera: false
+            },
+            faceMode: false,
+            audio: {
+                ctx: null,
+                gain: null,
+                enabled: false,
+                bpm: 125,
+                stepTime: 0.12, // 16th note in seconds at 125 BPM
+                currentStep: 0,
+                nextNoteTime: 0,
+                timerId: null,
+                filterNode: null
+            },
+            telemetry: {
+                detected: false,
+                gesture: 'NONE', 
+                
+                handX: 0.5,
+                handY: 0.5,
+                handRoll: 0,       
+                handScale: 0.15,
+
+                prevHandX: null,
+                prevHandY: null,
+
+                panning: false,
+                panPrevX: null,
+                panPrevY: null,
+                panSensitivity: 280,
+                maxPanOffset: 240,
+
+                theta: 0.8,
+                phi: Math.PI / 2.2,
+                radius: 170,
+                roll: 0,
+
+                targetTheta: 0.8,
+                targetPhi: Math.PI / 2.2,
+                targetRadius: 170,
+                targetRoll: 0,
+
+                thetaVelocity: 0,
+                phiVelocity: 0,
+                velocityDamping: 0.965,
+
+                lerpDamping: 0.86,
+
+                // 控制阻力：0=最松(惯性大) 1=最紧(惯性小)
+                controlResistance: 0.80
+            },
+            limits: {
+                minRadius: 75,   
+                maxRadius: 400,  
+                minPhi: Math.PI / 3.2, 
+                maxPhi: Math.PI - Math.PI / 3.2 
+            }
+        };
+
+        const dom = {
+            loadingOverlay: document.getElementById('loading-overlay'),
+            startBtn: document.getElementById('start-btn'),
+            loadStep1: document.getElementById('load-step-1'),
+            loadStep2: document.getElementById('load-step-2'),
+            loadStep3: document.getElementById('load-step-3'),
+            canvasContainer: document.getElementById('canvas-container'),
+            video: document.getElementById('webcam-video'),
+            radarCanvas: document.getElementById('hand-radar-canvas'),
+            faceVignette: document.getElementById('face-vignette'),
+            handBonesOverlay: document.getElementById('hand-bones-overlay'),
+            gestureBadge: document.getElementById('gesture-hud-badge'),
+            volumeCtrl: document.getElementById('volume-ctrl'),
+            dampingCtrl: document.getElementById('damping-ctrl'),
+            dampingValue: document.getElementById('damping-value'),
+            faceModeBtn: document.getElementById('face-mode-btn'),
+            statCamStatus: document.getElementById('stat-cam-status'),
+            statOrbitRadius: document.getElementById('stat-orbit-radius'),
+            statCamAngleTheta: document.getElementById('stat-cam-angle-theta'),
+            statCamAnglePhi: document.getElementById('stat-cam-angle-phi'),
+            statHandRoll: document.getElementById('stat-hand-roll'),
+            statHandDetected: document.getElementById('stat-hand-detected'),
+            statGesture: document.getElementById('stat-gesture'),
+            hudTelemetryPanel: document.getElementById('hud-telemetry-panel'),
+            guideRotate: document.getElementById('guide-card-rotate'),
+            guideFist: document.getElementById('guide-card-fist'),
+            guideOpen: document.getElementById('guide-card-open'),
+            guidePan: document.getElementById('guide-card-pan')
+        };
+
+        const radarCtx = dom.radarCanvas.getContext('2d');
+        const handBonesCtx = dom.handBonesOverlay ? dom.handBonesOverlay.getContext('2d') : null;
+
+        if (window.THREE) {
+            state.loaded.three = true;
+            dom.loadStep1.innerHTML = '<i class="fa-solid fa-check text-white"></i> READY';
+            checkSystemReady();
+        }
+
+        // STREAMING_CHUNK: Coding Procedural Techno Sequencer
+        // 纯代码物理产生 Techno 电子舞曲循环
+        function initSynth() {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                state.audio.ctx = new AudioContext();
+
+                state.audio.gain = state.audio.ctx.createGain();
+                const initialVol = parseFloat(dom.volumeCtrl.value) / 100;
+                state.audio.gain.gain.setValueAtTime(initialVol * 0.2, state.audio.ctx.currentTime);
+
+                // 全局低通滤波器
+                state.audio.filterNode = state.audio.ctx.createBiquadFilter();
+                state.audio.filterNode.type = 'lowpass';
+                state.audio.filterNode.frequency.setValueAtTime(450, state.audio.ctx.currentTime);
+                state.audio.filterNode.Q.setValueAtTime(4.0, state.audio.ctx.currentTime);
+
+                state.audio.filterNode.connect(state.audio.gain);
+                state.audio.gain.connect(state.audio.ctx.destination);
+
+                state.audio.enabled = true;
+                state.audio.nextNoteTime = state.audio.ctx.currentTime;
+                
+                // 开启音乐主时钟线程
+                scheduler();
+            } catch (err) {
+                console.warn("Audio Context 启动受限", err);
+            }
+        }
+
+        function playKick(time) {
+            const osc = state.audio.ctx.createOscillator();
+            const gainNode = state.audio.ctx.createGain();
+
+            osc.type = 'sine';
+            // Techno Kick 标志性的音高包络下降
+            osc.frequency.setValueAtTime(120, time);
+            osc.frequency.exponentialRampToValueAtTime(0.01, time + 0.22);
+
+            gainNode.gain.setValueAtTime(1.2, time);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, time + 0.20);
+
+            osc.connect(gainNode);
+            gainNode.connect(state.audio.filterNode);
+
+            osc.start(time);
+            osc.stop(time + 0.25);
+        }
+
+        function playHiHat(time) {
+            // 利用白噪声缓冲发生器产生纯电子擦片 Hi-Hat
+            const bufferSize = state.audio.ctx.sampleRate * 0.04;
+            const buffer = state.audio.ctx.createBuffer(1, bufferSize, state.audio.ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+
+            const noiseNode = state.audio.ctx.createBufferSource();
+            noiseNode.buffer = buffer;
+
+            const noiseFilter = state.audio.ctx.createBiquadFilter();
+            noiseFilter.type = 'highpass';
+            noiseFilter.frequency.setValueAtTime(7000, time);
+
+            const gainNode = state.audio.ctx.createGain();
+            gainNode.gain.setValueAtTime(0.12, time);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, time + 0.035);
+
+            noiseNode.connect(noiseFilter);
+            noiseFilter.connect(gainNode);
+            gainNode.connect(state.audio.gain); // HiHat不经过低通，保持清脆度
+
+            noiseNode.start(time);
+            noiseNode.stop(time + 0.05);
+        }
+
+        function playBass(time, pitch) {
+            const osc = state.audio.ctx.createOscillator();
+            const gainNode = state.audio.ctx.createGain();
+
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(pitch, time);
+
+            gainNode.gain.setValueAtTime(0.35, time);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, time + 0.11);
+
+            osc.connect(gainNode);
+            gainNode.connect(state.audio.filterNode);
+
+            osc.start(time);
+            osc.stop(time + 0.12);
+        }
+
+        // 定时循环器：16拍音符音序编排
+        function scheduler() {
+            while (state.audio.nextNoteTime < state.audio.ctx.currentTime + 0.1) {
+                scheduleNextStep(state.audio.currentStep, state.audio.nextNoteTime);
+                state.audio.nextNoteTime += state.audio.stepTime;
+                state.audio.currentStep = (state.audio.currentStep + 1) % 16;
+            }
+            state.audio.timerId = setTimeout(scheduler, 25);
+        }
+
+        // STREAMING_CHUNK: Defining Techno Beat Pattern
+        function scheduleNextStep(step, time) {
+            // A. 四拍子重拍大鼓 Kick (1, 5, 9, 13 步)
+            if (step % 4 === 0) {
+                playKick(time);
+            }
+
+            // B. 反拍清脆擦音 Hi-Hat (3, 7, 11, 15 步)
+            if (step % 4 === 2) {
+                playHiHat(time);
+            }
+
+            // C. 冷酷 Techno 贝斯低音线条
+            // 典型 Off-beat 及 Syncopation 律动排布
+            const bassPattern = [
+                55, 0, 55, 55,  // Step 0-3
+                0, 55, 55, 0,   // Step 4-7
+                65, 0, 65, 55,  // Step 8-11
+                0, 55, 65, 0    // Step 12-15
+            ];
+
+            const pitch = bassPattern[step];
+            if (pitch > 0) {
+                // 根据相机偏航角(theta)对贝斯音高进行微妙动态位移
+                const modPitch = pitch * (1.0 + (state.telemetry.theta % Math.PI) * 0.1);
+                playBass(time, modPitch);
+            }
+        }
+
+        dom.volumeCtrl.addEventListener('input', (e) => {
+            if (state.audio.gain && state.audio.ctx) {
+                const vol = parseFloat(e.target.value) / 100;
+                state.audio.gain.gain.linearRampToValueAtTime(vol * 0.2, state.audio.ctx.currentTime + 0.1);
+            }
+        });
+
+        // 根据 controlResistance 统一更新阻尼与灵敏度
+        function applyControlResistance() {
+            const r = state.telemetry.controlResistance;
+            // 阻力越大：速度衰减越快、相机跟随越钝、每帧灵敏度越低
+            state.telemetry.velocityDamping = 0.985 - r * 0.105;  // 0.985 ~ 0.88
+            state.telemetry.lerpDamping = 0.94 + r * 0.04;        // 0.94 ~ 0.98
+            state.telemetry.thetaSensitivity = 4.0 - r * 3.7;     // 4.0 ~ 0.3
+            state.telemetry.phiSensitivity = 2.0 - r * 1.85;      // 2.0 ~ 0.15
+        }
+
+        dom.dampingCtrl.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value, 10);
+            state.telemetry.controlResistance = val / 100;
+            dom.dampingValue.textContent = val + '%';
+            applyControlResistance();
+        });
+
+        // 初始化时应用默认阻力
+        applyControlResistance();
+
+        // 全景脸部叠加模式切换
+        function toggleFaceMode() {
+            state.faceMode = !state.faceMode;
+            if (state.faceMode) {
+                scene.fog = null;
+                dom.canvasContainer.classList.add('face-mode-overlay');
+                resizeHandBonesOverlay();
+                resizeFaceModeCanvas();
+                scene.background = state.faceModeTexture;
+                dom.faceModeBtn.innerHTML = '<i class="fa-solid fa-compress mr-1"></i>FACE ON';
+                dom.faceModeBtn.classList.add('bg-white', 'text-black');
+                dom.faceModeBtn.classList.remove('bg-black/80', 'text-white');
+            } else {
+                scene.background = new THREE.Color(0x000000);
+                scene.fog = new THREE.FogExp2(0x000000, 0.0012);
+                dom.canvasContainer.classList.remove('face-mode-overlay');
+                dom.faceModeBtn.innerHTML = '<i class="fa-solid fa-expand mr-1"></i>FACE';
+                dom.faceModeBtn.classList.remove('bg-white', 'text-black');
+                dom.faceModeBtn.classList.add('bg-black/80', 'text-white');
+            }
+        }
+
+        function resizeHandBonesOverlay() {
+            if (!dom.handBonesOverlay) return;
+            dom.handBonesOverlay.width = window.innerWidth;
+            dom.handBonesOverlay.height = window.innerHeight;
+        }
+
+        function resizeFaceModeCanvas() {
+            if (!state.faceModeCanvas) return;
+            state.faceModeCanvas.width = Math.max(1, Math.floor(window.innerWidth / 2));
+            state.faceModeCanvas.height = Math.max(1, Math.floor(window.innerHeight / 2));
+            if (state.faceModeTexture) state.faceModeTexture.needsUpdate = true;
+        }
+
+        // 将摄像头画面绘制到 FACE 模式背景画布：镜像、cover 铺满、低饱和、噪点
+        function drawFaceModeBackground() {
+            if (!state.faceModeCanvas || !state.faceModeCtx || !state.faceModeTexture) return;
+            const canvas = state.faceModeCanvas;
+            const ctx = state.faceModeCtx;
+            const video = dom.video;
+            if (!video || video.videoWidth === 0 || video.videoHeight === 0) return;
+
+            const cw = canvas.width;
+            const ch = canvas.height;
+            const ca = cw / ch;
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const va = vw / vh;
+
+            // cover 裁剪：保持视频比例并填满整个画布，不留黑边
+            let sx, sy, sw, sh;
+            if (ca > va) {
+                sw = vw;
+                sh = vw / ca;
+                sx = 0;
+                sy = (vh - sh) / 2;
+            } else {
+                sh = vh;
+                sw = vh * ca;
+                sx = (vw - sw) / 2;
+                sy = 0;
+            }
+
+            ctx.clearRect(0, 0, cw, ch);
+
+            // 镜像绘制（自拍镜面效果）
+            ctx.save();
+            ctx.translate(cw, 0);
+            ctx.scale(-1, 1);
+            ctx.filter = 'grayscale(100%) contrast(1.25) brightness(0.72)';
+            ctx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
+            ctx.filter = 'none';
+            ctx.restore();
+
+            // 胶片噪点层
+            if (state.faceNoisePattern) {
+                ctx.globalCompositeOperation = 'overlay';
+                ctx.fillStyle = state.faceNoisePattern;
+                ctx.fillRect(0, 0, cw, ch);
+                ctx.globalCompositeOperation = 'source-over';
+            }
+
+            // 轻微暗角，避免边缘过亮分散注意力
+            const vignette = ctx.createRadialGradient(cw * 0.5, ch * 0.45, ch * 0.35, cw * 0.5, ch * 0.45, Math.max(cw, ch) * 0.72);
+            vignette.addColorStop(0, 'rgba(0,0,0,0)');
+            vignette.addColorStop(1, 'rgba(0,0,0,0.45)');
+            ctx.fillStyle = vignette;
+            ctx.fillRect(0, 0, cw, ch);
+
+            state.faceModeTexture.needsUpdate = true;
+        }
+
+        dom.faceModeBtn.addEventListener('click', toggleFaceMode);
+
+        // STREAMING_CHUNK: Setup Elliptical 3D Point Engine
+        let renderer, scene, camera3D;
+        let mainGroup;
+
+        // 在离屏 Canvas 上绘制 Unicode 官方标准高音谱号 𝄞
+        // 直接解析 Unicode 标准 SVG 轮廓路径（FileFormat.info），彻底避免字体兼容畸变
+        function drawTrebleClefOnCanvas(ctx, size) {
+            const s = size;
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, s, s);
+
+            // 标准高音谱号 SVG 轮廓路径（M=moveTo, L=lineTo, Q=quadraticCurveTo, Z=closePath）
+            const clefPath = "M57.9375 421.875 Q50.3438 421.875 44.7188 418.2188 Q39.0938 414.5625 36.2812 407.6719 Q33.4688 400.7812 33.4688 393.75 Q33.4688 387.2812 35.7188 381.7969 Q37.9688 376.3125 42.75 373.2188 Q47.5312 370.125 53.7188 370.125 Q59.625 370.4062 63.8438 372.5156 Q68.0625 374.625 70.7344 378.7031 Q73.4062 382.7812 73.4062 389.8125 Q73.4062 397.125 70.7344 401.2031 Q68.0625 405.2812 64.2656 407.3906 Q60.4688 409.5 54.8438 409.5 Q52.0312 409.5 50.0625 408.6562 Q48.0938 407.8125 45.8438 405.5625 Q46.9688 409.7812 50.2031 412.1719 Q53.4375 414.5625 57.9375 414.5625 Q65.3906 414.5625 71.0859 409.6406 Q76.7812 404.7188 80.3672 391.5 Q83.9531 378.2812 84.7969 360 L81 360 Q60.1875 360 46.4062 355.7812 Q32.625 351.5625 24.1875 339.4688 Q15.75 327.375 15.75 309.9375 Q15.75 296.4375 20.8125 279 Q27 264.375 36.2812 252 Q45.5625 239.625 59.625 226.6875 L67.9219 217.9688 L64.125 204.1875 Q57.9375 182.25 55.9688 172.9688 Q54 163.6875 54 157.5 Q54 149.625 56.5312 139.2188 Q59.0625 128.8125 66.9375 124.0312 Q74.8125 119.25 80.4375 119.25 Q87.1875 119.25 93.6562 125.1562 Q100.125 131.0625 103.2188 142.5938 Q106.3125 154.125 106.3125 165.375 Q106.3125 174.375 104.625 184.7812 Q102.9375 195.1875 98.0156 205.0312 Q93.0938 214.875 85.7812 223.3125 L83.5312 225.9844 Q86.0625 241.1719 88.875 258.75 L90.8438 272.9531 L95.0625 272.8125 Q105.1875 272.8125 113.3438 277.6641 Q121.5 282.5156 125.4375 292.0078 Q129.375 301.5 129.375 314.4375 Q129.375 327.9375 126.2812 336.5156 Q123.1875 345.0938 115.6641 351 Q108.1406 356.9062 96.0469 358.875 Q94.9219 378.8438 90.2812 394.1719 Q85.6406 409.5 77.4141 415.6875 Q69.1875 421.875 57.9375 421.875 ZM80.4375 344.8125 L84.9375 344.6719 L84.9375 336.0938 Q84.9375 327.2344 84.0234 316.3359 Q83.1094 305.4375 80.8594 288.8438 Q77.3438 290.25 74.25 293.4141 Q71.1562 296.5781 69.3281 300.5859 Q67.5 304.5938 67.5 307.9688 Q67.5 317.5312 69.6094 323.5781 Q71.7188 329.625 77.625 335.25 L73.125 336.9375 Q67.2188 333.8438 63.7031 330.0469 Q60.1875 326.25 58.5 320.7656 Q56.8125 315.2812 56.8125 306.5625 Q56.8125 300.0938 59.5547 293.625 Q62.2969 287.1562 66.9375 282.375 Q71.5781 277.5938 78.8906 275.2031 L77.0625 264.375 Q74.5312 249.0469 72.7031 239.4844 Q63.2812 251.0156 56.8125 260.1562 Q52.3125 267.1875 48.6562 275.625 Q45 284.0625 43.875 292.2188 Q42.75 300.375 42.75 308.8125 Q42.75 318.9375 46.9688 328.5 Q51.1875 338.0625 60.1875 341.4375 Q69.1875 344.8125 80.4375 344.8125 ZM96.1875 343.125 Q103.5 340.5938 106.875 336.2344 Q110.25 331.875 111.6562 326.4609 Q113.0625 321.0469 113.0625 314.4375 Q113.0625 307.125 111.0938 300.375 Q109.125 293.625 104.7656 290.25 Q100.4062 286.875 92.8125 286.875 L92.5312 286.875 Q94.5 302.4844 95.3438 313.9453 Q96.1875 325.4062 96.1875 334.6875 L96.1875 343.125 ZM79.4531 206.4375 Q86.9062 198.9844 90.7031 192.9375 Q94.5 186.8906 96.75 179.3672 Q99 171.8438 99 165.375 Q99 157.5 97.5938 152.4375 Q96.1875 147.375 92.8125 143.1562 Q89.4375 138.9375 84.9375 138.9375 Q81.5625 139.2188 78.1875 141.6094 Q74.8125 144 73.2656 147.7969 Q71.7188 151.5938 71.7188 154.9688 Q71.7188 159.4688 72.5625 169.7344 Q73.4062 180 77.625 198.5625 L79.4531 206.4375 Z";
+
+            // 路径包围盒（根据 SVG 单位预计算）
+            const minX = 15.75, maxX = 129.375;
+            const minY = 119.25, maxY = 421.875;
+            const scale = s * 0.82 / (maxY - minY);
+            const offsetX = s / 2 - (minX + maxX) / 2 * scale;
+            // SVG 坐标系 y 已向下增长，与 Canvas 一致，因此直接相加即可居中
+            const offsetY = s / 2 - (minY + maxY) / 2 * scale;
+
+            // 解析并绘制标准轮廓（evenodd 填充自动处理内部空洞）
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            const tokens = clefPath.replace(/([MQLZ])/g, ' $1 ').trim().split(/\s+/);
+            let i = 0;
+            while (i < tokens.length) {
+                const cmd = tokens[i];
+                if (cmd === 'M') {
+                    const x = parseFloat(tokens[i + 1]) * scale + offsetX;
+                    const y = offsetY + parseFloat(tokens[i + 2]) * scale;
+                    ctx.moveTo(x, y);
+                    i += 3;
+                } else if (cmd === 'L') {
+                    const x = parseFloat(tokens[i + 1]) * scale + offsetX;
+                    const y = offsetY + parseFloat(tokens[i + 2]) * scale;
+                    ctx.lineTo(x, y);
+                    i += 3;
+                } else if (cmd === 'Q') {
+                    const cpx = parseFloat(tokens[i + 1]) * scale + offsetX;
+                    const cpy = offsetY + parseFloat(tokens[i + 2]) * scale;
+                    const x = parseFloat(tokens[i + 3]) * scale + offsetX;
+                    const y = offsetY + parseFloat(tokens[i + 4]) * scale;
+                    ctx.quadraticCurveTo(cpx, cpy, x, y);
+                    i += 5;
+                } else if (cmd === 'Z' || cmd === 'z') {
+                    ctx.closePath();
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
+            ctx.fill('evenodd');
+        }
+
+        // 通用字体符号点云生成（加大画布，避免裁剪）
+        function generateNotePointCloudData(char, scale = 1.0) {
+            const canvas = document.createElement('canvas');
+            const size = 288;
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, size, size);
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            
+            ctx.font = `bold ${Math.floor(180 * scale)}px "Arial", sans-serif`;
+            ctx.fillText(char, size / 2, size / 2);
+            
+            const imgData = ctx.getImageData(0, 0, size, size).data;
+            const points = [];
+            
+            for (let y = 0; y < size; y += 2) {
+                for (let x = 0; x < size; x += 2) {
+                    const idx = (y * size + x) * 4;
+                    if (imgData[idx] > 110) { 
+                        const px = (x - size / 2) / (size / 2);
+                        const py = -(y - size / 2) / (size / 2);
+                        points.push({ lx: px, ly: py });
+                    }
+                }
+            }
+            return points;
+        }
+
+        // 手绘高音谱号点云生成
+        function generateTrebleClefPointCloudData(scale = 1.0) {
+            const canvas = document.createElement('canvas');
+            const size = 256;
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            drawTrebleClefOnCanvas(ctx, size);
+
+            const imgData = ctx.getImageData(0, 0, size, size).data;
+            const points = [];
+
+            for (let y = 0; y < size; y += 2) {
+                for (let x = 0; x < size; x += 2) {
+                    const idx = (y * size + x) * 4;
+                    if (imgData[idx] > 110) {
+                        const px = (x - size / 2) / (size / 2) * scale;
+                        const py = -(y - size / 2) / (size / 2) * scale;
+                        points.push({ lx: px, ly: py });
+                    }
+                }
+            }
+            return points;
+        }
+
+        function initThreeEngine() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+            scene.fog = new THREE.FogExp2(0x000000, 0.0012);
+
+            camera3D = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 1500);
+            updateCameraPosition();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, premultipliedAlpha: false });
+            renderer.setClearColor(0x000000, 0);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            dom.canvasContainer.appendChild(renderer.domElement);
+
+            // FACE 模式背景画布：离屏 2D canvas，用于滤镜、镜像、噪点和 cover 铺满
+            // 使用半分辨率绘制以提升性能，WebGL 线性过滤会自动平滑放大
+            const faceModeCanvas = document.createElement('canvas');
+            faceModeCanvas.width = Math.max(1, Math.floor(window.innerWidth / 2));
+            faceModeCanvas.height = Math.max(1, Math.floor(window.innerHeight / 2));
+            state.faceModeCanvas = faceModeCanvas;
+            state.faceModeCtx = faceModeCanvas.getContext('2d');
+
+            const faceModeTexture = new THREE.CanvasTexture(faceModeCanvas);
+            faceModeTexture.minFilter = THREE.LinearFilter;
+            faceModeTexture.magFilter = THREE.LinearFilter;
+            state.faceModeTexture = faceModeTexture;
+
+            // 噪点纹理
+            const noiseCanvas = document.createElement('canvas');
+            noiseCanvas.width = 128;
+            noiseCanvas.height = 128;
+            const nctx = noiseCanvas.getContext('2d');
+            const nImgData = nctx.createImageData(128, 128);
+            for (let i = 0; i < nImgData.data.length; i += 4) {
+                const v = Math.random() * 255;
+                nImgData.data[i] = v;
+                nImgData.data[i + 1] = v;
+                nImgData.data[i + 2] = v;
+                nImgData.data[i + 3] = 40;
+            }
+            nctx.putImageData(nImgData, 0, 0);
+            state.faceNoisePattern = state.faceModeCtx.createPattern(noiseCanvas, 'repeat');
+
+            // 鼠标拖拽平滑控制补丁
+            let isDragging = false;
+            let previousPointerPosition = { x: 0, y: 0 };
+
+            dom.canvasContainer.addEventListener('mousedown', (e) => {
+                isDragging = true;
+                previousPointerPosition = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                const deltaX = e.clientX - previousPointerPosition.x;
+                const deltaY = e.clientY - previousPointerPosition.y;
+
+                state.telemetry.targetTheta -= deltaX * 0.007;
+                state.telemetry.targetPhi = Math.max(
+                    state.limits.minPhi, 
+                    Math.min(state.limits.maxPhi, state.telemetry.targetPhi - deltaY * 0.007)
+                );
+
+                previousPointerPosition = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mouseup', () => { isDragging = false; });
+
+            mainGroup = new THREE.Group();
+            scene.add(mainGroup);
+
+            // STREAMING_CHUNK: Spawning Vertical Stacked Staff Lines
+            // 五条椭圆线在 Y 轴上等距垂直堆叠，并赋予红细胞般的立体厚度
+            const baseRadius = 90;
+            const segments = 650;
+            const yOffsets = [-22, -11, 0, 11, 22];
+            
+            // 每条五线谱线的分层：中心 + 上下厚度 + 内外边缘，营造立体体积感
+            const staffLineLayers = [
+                { yOffset: 0.0, radiusScale: 1.000, size: 2.6, opacity: 1.00, brightness: 1.00 },
+                { yOffset: 1.5, radiusScale: 1.000, size: 1.7, opacity: 0.55, brightness: 0.72 },
+                { yOffset: -1.5, radiusScale: 1.000, size: 1.7, opacity: 0.55, brightness: 0.72 },
+                { yOffset: 0.0, radiusScale: 1.030, size: 1.3, opacity: 0.40, brightness: 0.52 },
+                { yOffset: 0.0, radiusScale: 0.970, size: 1.3, opacity: 0.40, brightness: 0.52 }
+            ];
+            
+            state.staffLines = [];
+            state.notes = [];
+
+            // A. 生成 5 根带立体厚度的垂直平行椭圆流体五线谱线
+            for (let lineIndex = 0; lineIndex < 5; lineIndex++) {
+                const currentRadius = baseRadius;
+                const baseY = yOffsets[lineIndex];
+                const meshes = [];
+                const waveOffsets = [];
+
+                // 先为每一层创建几何体与材质
+                for (let layerIndex = 0; layerIndex < staffLineLayers.length; layerIndex++) {
+                    const layer = staffLineLayers[layerIndex];
+                    const geometry = new THREE.BufferGeometry();
+                    const positions = new Float32Array(segments * 3);
+                    const colors = new Float32Array(segments * 3);
+                    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+                    const material = new THREE.PointsMaterial({
+                        size: layer.size,
+                        vertexColors: true,
+                        transparent: true,
+                        opacity: layer.opacity,
+                        depthWrite: false,
+                        sizeAttenuation: true,
+                        blending: THREE.AdditiveBlending
+                    });
+
+                    const linePoints = new THREE.Points(geometry, material);
+                    mainGroup.add(linePoints);
+                    meshes.push(linePoints);
+                }
+
+                for (let i = 0; i < segments; i++) {
+                    const theta = (i / segments) * Math.PI * 2;
+                    // 1.45与0.725比例的完美扁长椭圆形
+                    const x = Math.cos(theta) * currentRadius * 1.45;
+                    const z = Math.sin(theta) * currentRadius * 0.725;
+                    const y = baseY + Math.sin(theta * 4.5) * 4.5;
+
+                    for (let layerIndex = 0; layerIndex < staffLineLayers.length; layerIndex++) {
+                        const layer = staffLineLayers[layerIndex];
+                        const positions = meshes[layerIndex].geometry.attributes.position.array;
+                        const colors = meshes[layerIndex].geometry.attributes.color.array;
+
+                        positions[i * 3] = x * layer.radiusScale;
+                        positions[i * 3 + 1] = y + layer.yOffset;
+                        positions[i * 3 + 2] = z * layer.radiusScale;
+
+                        const brightness = layer.brightness * (0.65 + Math.random() * 0.35);
+                        colors[i * 3] = brightness;
+                        colors[i * 3 + 1] = brightness;
+                        colors[i * 3 + 2] = brightness;
+                    }
+
+                    waveOffsets.push({
+                        theta: theta,
+                        radius: currentRadius,
+                        baseY: baseY,
+                        yOffset: Math.random() * Math.PI,
+                        speed: 1.0 + Math.random() * 0.6
+                    });
+                }
+
+                state.staffLines.push({
+                    meshes: meshes,
+                    layers: staffLineLayers,
+                    offsets: waveOffsets
+                });
+            }
+
+            // STREAMING_CHUNK: Projecting Hand-Drawn G-Clef & Notes on Ellipse
+            // B. 在黄金前瞻区(theta=0)独立、干净地生成特大号手绘高音谱号
+            const symbolsToSpawn = [
+                // 手绘贝塞尔高音谱号
+                { 
+                    type: 'clef',
+                    theta: 0.0, 
+                    baseScale: 2.0, 
+                    vOffset: -11, 
+                    rOffset: 8,
+                    isStatic: true
+                },
+                // 普通音符向别处偏移
+                { char: '𝄢', theta: Math.PI * 0.45, baseScale: 1.4, vOffset: -10, rOffset: 4 },
+                { char: '♫', theta: Math.PI * 0.75, baseScale: 1.3, vOffset: 15, rOffset: -2 },
+                { char: '♩', theta: Math.PI * 1.05, baseScale: 0.9, vOffset: -16, rOffset: 8 },
+                { char: '♬', theta: Math.PI * 1.35, baseScale: 1.5, vOffset: 8, rOffset: -8 },
+                { char: '♭', theta: Math.PI * 1.65, baseScale: 1.0, vOffset: -12, rOffset: -5 },
+                { char: '♯', theta: Math.PI * 1.85, baseScale: 1.1, vOffset: 10, rOffset: 10 },
+                
+                // 细节小星点
+                { char: '♩', theta: Math.PI * 0.25, baseScale: 0.55, vOffset: -22, rOffset: -18 },
+                { char: '♪', theta: Math.PI * 0.90, baseScale: 0.65, vOffset: 25, rOffset: -10 },
+                { char: '♬', theta: Math.PI * 1.50, baseScale: 0.65, vOffset: 16, rOffset: 20 }
+            ];
+
+            symbolsToSpawn.forEach(item => {
+                const localPoints = item.type === 'clef' 
+                    ? generateTrebleClefPointCloudData(item.baseScale)
+                    : generateNotePointCloudData(item.char, item.baseScale);
+                
+                const noteGeometry = new THREE.BufferGeometry();
+                const count = localPoints.length;
+                const posArr = new Float32Array(count * 3);
+                const colArr = new Float32Array(count * 3);
+
+                // 音符基座：位于椭圆柱面上的世界坐标
+                const radialDistance = baseRadius + item.rOffset;
+                const baseX = Math.cos(item.theta) * radialDistance * 1.45;
+                const baseZ = Math.sin(item.theta) * radialDistance * 0.725;
+                const baseY = item.vOffset;
+
+                localPoints.forEach((pt, idx) => {
+                    const dTheta = (pt.lx * 24) / baseRadius;
+                    const finalTheta = item.theta + dTheta;
+                    
+                    const lineWaveY = item.isStatic ? 0 : Math.sin(finalTheta * 4.5) * 4.5;
+                    const worldY = lineWaveY + (pt.ly * 30) + item.vOffset + (Math.random() - 0.5) * 1.2;
+                    
+                    // 椭圆柱面投影算法
+                    const pointRadial = baseRadius + item.rOffset + (pt.ly * 2.0);
+                    const worldX = Math.cos(finalTheta) * pointRadial * 1.45;
+                    const worldZ = Math.sin(finalTheta) * pointRadial * 0.725;
+
+                    // 几何体使用相对基座的局部坐标，便于后续拖拽移动
+                    posArr[idx * 3] = worldX - baseX;
+                    posArr[idx * 3 + 1] = worldY - baseY;
+                    posArr[idx * 3 + 2] = worldZ - baseZ;
+
+                    const gray = 0.82 + Math.random() * 0.18;
+                    colArr[idx * 3] = gray;
+                    colArr[idx * 3 + 1] = gray;
+                    colArr[idx * 3 + 2] = gray;
+                });
+
+                noteGeometry.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+                noteGeometry.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+
+                // 单层音符粒子
+                const notePoints = new THREE.Points(noteGeometry, new THREE.PointsMaterial({
+                    size: 2.6,
+                    vertexColors: true,
+                    transparent: true,
+                    opacity: 1.00,
+                    depthWrite: false,
+                    sizeAttenuation: true,
+                    blending: THREE.AdditiveBlending
+                }));
+
+                notePoints.position.set(baseX, baseY, baseZ);
+                notePoints.userData = {
+                    theta: item.theta,
+                    radius: radialDistance,
+                    baseY: baseY
+                };
+
+                mainGroup.add(notePoints);
+                state.notes.push(notePoints);
+            });
+
+            // C. 散落太空浮游尘埃 (25000+ 点)
+            const starsCount = 650;
+            const starsGeometry = new THREE.BufferGeometry();
+            const starsPositions = new Float32Array(starsCount * 3);
+            const starsColors = new Float32Array(starsCount * 3);
+
+            for (let i = 0; i < starsCount; i++) {
+                const r = 130 + Math.random() * 220;
+                const phiVal = Math.acos(2 * Math.random() - 1);
+                const thetaVal = Math.random() * Math.PI * 2;
+
+                starsPositions[i * 3] = r * Math.sin(phiVal) * Math.cos(thetaVal) * 1.45;
+                starsPositions[i * 3 + 1] = r * Math.sin(phiVal) * Math.sin(thetaVal);
+                starsPositions[i * 3 + 2] = r * Math.cos(phiVal) * 0.725;
+
+                const shadowVal = 0.42 + Math.random() * 0.42;
+                starsColors[i * 3] = shadowVal;
+                starsColors[i * 3 + 1] = shadowVal;
+                starsColors[i * 3 + 2] = shadowVal;
+            }
+
+            starsGeometry.setAttribute('position', new THREE.BufferAttribute(starsPositions, 3));
+            starsGeometry.setAttribute('color', new THREE.BufferAttribute(starsColors, 3));
+
+            const backgroundStars = new THREE.Points(starsGeometry, new THREE.PointsMaterial({
+                size: 1.5,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.78,
+                depthWrite: false
+            }));
+            scene.add(backgroundStars);
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // STREAMING_CHUNK: Running Core LERP Engine
+        function updateCameraPosition() {
+            state.telemetry.theta = THREE.MathUtils.lerp(state.telemetry.theta, state.telemetry.targetTheta, 1 - state.telemetry.lerpDamping);
+            state.telemetry.phi = THREE.MathUtils.lerp(state.telemetry.phi, state.telemetry.targetPhi, 1 - state.telemetry.lerpDamping);
+            state.telemetry.radius = THREE.MathUtils.lerp(state.telemetry.radius, state.telemetry.targetRadius, 1 - state.telemetry.lerpDamping);
+            state.telemetry.roll = THREE.MathUtils.lerp(state.telemetry.roll, state.telemetry.targetRoll, 1 - state.telemetry.lerpDamping);
+
+            const r = state.telemetry.radius;
+            const th = state.telemetry.theta;
+            const ph = state.telemetry.phi;
+
+            camera3D.position.x = r * Math.sin(ph) * Math.sin(th);
+            camera3D.position.y = r * Math.cos(ph);
+            camera3D.position.z = r * Math.sin(ph) * Math.cos(th);
+
+            camera3D.up.set(Math.sin(state.telemetry.roll), Math.cos(state.telemetry.roll), 0);
+            camera3D.lookAt(0, 0, 0);
+        }
+
+        function onWindowResize() {
+            camera3D.aspect = window.innerWidth / window.innerHeight;
+            camera3D.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            resizeHandBonesOverlay();
+            resizeFaceModeCanvas();
+        }
+
+        let handsDetector;
+        let cameraUtils;
+
+        function initMediaPipe() {
+            if (!window.Hands) {
+                console.error("未能找到 MediaPipe 全局定义");
+                return;
+            }
+
+            handsDetector = new window.Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            handsDetector.setOptions({
+                maxNumHands: 1,                 
+                modelComplexity: 1,             
+                minDetectionConfidence: 0.65,
+                minTrackingConfidence: 0.65
+            });
+
+            handsDetector.onResults(onHandFrameDetected);
+
+            state.loaded.mediapipe = true;
+            dom.loadStep2.innerHTML = '<i class="fa-solid fa-check text-white"></i> ACTIVE';
+            checkSystemReady();
+        }
+
+        function initCameraSource() {
+            cameraUtils = new window.Camera(dom.video, {
+                onFrame: async () => {
+                    if (state.audio.enabled) {
+                        await handsDetector.send({ image: dom.video });
+                    }
+                },
+                width: 320,
+                height: 240
+            });
+
+            cameraUtils.start().then(() => {
+                state.loaded.camera = true;
+                dom.loadStep3.innerHTML = '<i class="fa-solid fa-check text-white"></i> CAPTURING';
+                dom.statCamStatus.textContent = "ONLINE";
+                dom.statCamStatus.classList.add("text-white");
+                checkSystemReady();
+            }).catch(err => {
+                console.error("摄像头初始化被拒绝: ", err);
+                dom.loadStep3.innerHTML = '<i class="fa-solid fa-circle-xmark text-red-500"></i> BLOCKED';
+                dom.statCamStatus.textContent = "DENIED";
+                dom.statCamStatus.className = "text-red-500 font-bold";
+            });
+        }
+
+        function checkSystemReady() {
+            if (state.loaded.three && state.loaded.mediapipe && state.loaded.camera) {
+                dom.startBtn.removeAttribute('disabled');
+                dom.startBtn.classList.remove('bg-neutral-900', 'text-neutral-400');
+                dom.startBtn.classList.add('bg-white', 'text-black', 'hover:bg-neutral-200', 'font-black');
+                dom.startBtn.textContent = "开始多模态单色体验";
+            }
+        }
+
+        function calculateDistance3D(pt1, pt2) {
+            return Math.hypot(pt1.x - pt2.x, pt1.y - pt2.y, pt1.z - pt2.z);
+        }
+
+        // STREAMING_CHUNK: Processing Hand Frame & Radar
+        function onHandFrameDetected(results) {
+            // A. 清空并把视频原图镜像渲染到 Canvas（用户人脸可见）
+            radarCtx.clearRect(0, 0, dom.radarCanvas.width, dom.radarCanvas.height);
+            
+            // 镜像渲染人脸
+            radarCtx.save();
+            radarCtx.translate(dom.radarCanvas.width, 0);
+            radarCtx.scale(-1, 1);
+            radarCtx.drawImage(dom.video, 0, 0, dom.radarCanvas.width, dom.radarCanvas.height);
+            radarCtx.restore();
+
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                if (state.telemetry.detected) {
+                    state.telemetry.detected = false;
+                    state.telemetry.prevHandX = null;
+                    state.telemetry.prevHandY = null;
+                    updateGestureHUD('NONE');
+                }
+                return;
+            }
+
+            state.telemetry.detected = true;
+            const landmarks = results.multiHandLandmarks[0];
+
+            // B. 在人脸之上画手势骨骼（仅右上角雷达小窗）
+            drawHandRadar(landmarks);
+
+            const wrist = landmarks[0];
+            const middleMcpy = landmarks[9];
+            const thumbTip = landmarks[4];
+            const indexTip = landmarks[8];
+            const middleTip = landmarks[12];
+            const ringTip = landmarks[16];
+            const pinkyTip = landmarks[20];
+
+            const handX = wrist.x;
+            const handY = wrist.y;
+            // 平移使用镜像后的 X，使控制方向与屏幕显示一致
+            const panX = 1 - wrist.x;
+            const panY = wrist.y;
+
+            // 1. 计算尺度参数与手指张开度，以彻底分流手势
+            const handScale = calculateDistance3D(wrist, middleMcpy);
+            
+            const fingersExtended = [
+                calculateDistance3D(landmarks[8], landmarks[5]) > calculateDistance3D(landmarks[6], landmarks[5]) * 1.35,
+                calculateDistance3D(landmarks[12], landmarks[9]) > calculateDistance3D(landmarks[10], landmarks[9]) * 1.35,
+                calculateDistance3D(landmarks[16], landmarks[13]) > calculateDistance3D(landmarks[14], landmarks[13]) * 1.35,
+                calculateDistance3D(landmarks[20], landmarks[17]) > calculateDistance3D(landmarks[18], landmarks[17]) * 1.35
+            ];
+            const extendedCount = fingersExtended.filter(Boolean).length;
+
+            const thumbToPinkySpan = calculateDistance3D(thumbTip, pinkyTip);
+            const spanRatio = thumbToPinkySpan / handScale;
+
+            // 2. 捏合平移检测：拇指与食指指尖距离足够近，且食指处于伸直状态
+            // 这样能明确与闭合拳头（食指蜷缩）区分开
+            const pinchDistance = calculateDistance3D(thumbTip, indexTip);
+            const indexExtended = fingersExtended[0];
+            const isPinching = pinchDistance < handScale * 0.38 && indexExtended;
+
+            let currentGesture = 'CRUISING';
+
+            if (isPinching) {
+                currentGesture = 'PAN';
+            } else if (extendedCount <= 0) {
+                // 紧闭拳头
+                currentGesture = 'FIST_AWAY';
+            } else if (extendedCount >= 3 && spanRatio > 1.68) {
+                // 极度、张紧的海星手势
+                currentGesture = 'OPEN_CLOSE';
+            } else {
+                currentGesture = 'CRUISING';
+            }
+
+            updateGestureHUD(currentGesture);
+
+            // 3. 捏合平移：直接移动 mainGroup 位置
+            if (currentGesture === 'PAN') {
+                if (state.telemetry.panPrevX !== null) {
+                    const dx = panX - state.telemetry.panPrevX;
+                    const dy = panY - state.telemetry.panPrevY;
+                    const sens = state.telemetry.panSensitivity;
+
+                    const cameraRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera3D.quaternion);
+                    const cameraUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera3D.quaternion);
+
+                    mainGroup.position.add(cameraRight.clone().multiplyScalar(dx * sens));
+                    mainGroup.position.add(cameraUp.clone().multiplyScalar(-dy * sens));
+
+                    // 限制平移范围，避免图案移出视野太远
+                    const maxOff = state.telemetry.maxPanOffset;
+                    mainGroup.position.x = THREE.MathUtils.clamp(mainGroup.position.x, -maxOff, maxOff);
+                    mainGroup.position.y = THREE.MathUtils.clamp(mainGroup.position.y, -maxOff, maxOff);
+                    mainGroup.position.z = THREE.MathUtils.clamp(mainGroup.position.z, -maxOff, maxOff);
+                }
+                state.telemetry.panPrevX = panX;
+                state.telemetry.panPrevY = panY;
+                // 不在平移时更新旋转用的 prev，避免切换手势时跳变
+                state.telemetry.prevHandX = null;
+                state.telemetry.prevHandY = null;
+            } else {
+                // 4. 360° 旋转 + 惯性：基于帧间手部位移的速度控制
+                if (state.telemetry.prevHandX !== null) {
+                    const dx = handX - state.telemetry.prevHandX;
+                    const dy = handY - state.telemetry.prevHandY;
+                    // 灵敏度由左上阻力拉杆实时控制
+                    state.telemetry.thetaVelocity += dx * state.telemetry.thetaSensitivity;
+                    // 上下方向倒置：手向下移动时星云向上旋转，更符合直觉
+                    state.telemetry.phiVelocity += -dy * state.telemetry.phiSensitivity;
+                }
+                state.telemetry.prevHandX = handX;
+                state.telemetry.prevHandY = handY;
+                state.telemetry.panPrevX = null;
+                state.telemetry.panPrevY = null;
+            }
+
+            // 3. 物理倾斜：计算手掌轴向 Roll
+            const rDx = middleMcpy.x - wrist.x;
+            const rDy = middleMcpy.y - wrist.y;
+            const rawRoll = Math.atan2(rDy, rDx) + Math.PI / 2;
+            state.telemetry.targetRoll = -rawRoll * 1.8; 
+
+            // 5. 带缓动曲线的高级推拉镜头
+            const zoomRange = state.limits.maxRadius - state.limits.minRadius;
+            if (currentGesture === 'FIST_AWAY') {
+                // 图像缩小（拉远）：先慢后快 —— ease-in quad
+                const t = Math.max(0, Math.min(1, (state.telemetry.radius - state.limits.minRadius) / zoomRange));
+                const eased = t * t;
+                const zoomDelta = 2.0 + 8.0 * eased;
+                state.telemetry.targetRadius = Math.min(state.limits.maxRadius, state.telemetry.targetRadius + zoomDelta);
+            } 
+            else if (currentGesture === 'OPEN_CLOSE') {
+                // 图像放大（拉近）：先快后慢 —— ease-out quad
+                const t = Math.max(0, Math.min(1, (state.telemetry.radius - state.limits.minRadius) / zoomRange));
+                const inv = 1 - t;
+                const eased = 1 - inv * inv;
+                const zoomDelta = 2.5 + 9.5 * eased;
+                state.telemetry.targetRadius = Math.max(state.limits.minRadius, state.telemetry.targetRadius - zoomDelta);
+            }
+
+            // 6. 动态对 Techno Sequencer 全局滤波器进行谐振频宽调制
+            if (state.audio.enabled && state.audio.filterNode) {
+                // 相机半径越近，低音共鸣感更温暖；越远，越高频呼啸
+                const cutoff = 150 + (400 - state.telemetry.radius) * 1.8;
+                state.audio.filterNode.frequency.setTargetAtTime(Math.max(120, Math.min(1800, cutoff)), state.audio.ctx.currentTime, 0.1);
+            }
+        }
+
+        // STREAMING_CHUNK: Drawing HUD Bone Overlays
+        function drawHandRadar(landmarks) {
+            // 改为高亮莹白骨骼线，在人脸底图上突出显示
+            radarCtx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+            radarCtx.lineWidth = 1.8;
+            radarCtx.fillStyle = "#ffffff";
+
+            const paths = [
+                [0, 1, 2, 3, 4],       // 拇指
+                [0, 5, 6, 7, 8],       // 食指
+                [9, 10, 11, 12],       // 中指
+                [13, 14, 15, 16],      // 无名指
+                [0, 17, 18, 19, 20]    // 小指
+            ];
+            
+            const palm = [5, 9, 13, 17];
+
+            paths.forEach(p => {
+                radarCtx.beginPath();
+                p.forEach((node, i) => {
+                    // X 坐标水平镜像，确保骨骼 100% 严丝合缝叠加在人脸视频上
+                    const x = (1 - landmarks[node].x) * dom.radarCanvas.width;
+                    const y = landmarks[node].y * dom.radarCanvas.height;
+                    if (i === 0) radarCtx.moveTo(x, y);
+                    else radarCtx.lineTo(x, y);
+                });
+                radarCtx.stroke();
+            });
+
+            radarCtx.beginPath();
+            const wristX = (1 - landmarks[0].x) * dom.radarCanvas.width;
+            const wristY = landmarks[0].y * dom.radarCanvas.height;
+            radarCtx.moveTo(wristX, wristY);
+            palm.forEach(node => {
+                const x = (1 - landmarks[node].x) * dom.radarCanvas.width;
+                const y = landmarks[node].y * dom.radarCanvas.height;
+                radarCtx.lineTo(x, y);
+            });
+            radarCtx.closePath();
+            radarCtx.stroke();
+
+            landmarks.forEach(node => {
+                radarCtx.beginPath();
+                const x = (1 - node.x) * dom.radarCanvas.width;
+                const y = node.y * dom.radarCanvas.height;
+                radarCtx.arc(x, y, 2.0, 0, Math.PI * 2);
+                radarCtx.fill();
+            });
+        }
+
+        // 全景脸部模式下，在全屏主画面上叠加高亮手部骨骼
+        function drawHandBonesOverlay(landmarks) {
+            const ctx = handBonesCtx;
+            const w = dom.handBonesOverlay.width;
+            const h = dom.handBonesOverlay.height;
+
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.96)";
+            ctx.lineWidth = 3.5;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+            ctx.fillStyle = "#ffffff";
+
+            const paths = [
+                [0, 1, 2, 3, 4],       // 拇指
+                [0, 5, 6, 7, 8],       // 食指
+                [9, 10, 11, 12],       // 中指
+                [13, 14, 15, 16],      // 无名指
+                [0, 17, 18, 19, 20]    // 小指
+            ];
+            const palm = [5, 9, 13, 17];
+
+            paths.forEach(p => {
+                ctx.beginPath();
+                p.forEach((node, i) => {
+                    const x = (1 - landmarks[node].x) * w;
+                    const y = landmarks[node].y * h;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+            });
+
+            ctx.beginPath();
+            const wristX = (1 - landmarks[0].x) * w;
+            const wristY = landmarks[0].y * h;
+            ctx.moveTo(wristX, wristY);
+            palm.forEach(node => {
+                const x = (1 - landmarks[node].x) * w;
+                const y = landmarks[node].y * h;
+                ctx.lineTo(x, y);
+            });
+            ctx.closePath();
+            ctx.stroke();
+
+            ctx.shadowBlur = 0;
+            landmarks.forEach(node => {
+                ctx.beginPath();
+                const x = (1 - node.x) * w;
+                const y = node.y * h;
+                ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        function updateGestureHUD(gesture) {
+            if (!state.telemetry.detected) {
+                dom.statHandDetected.textContent = "UNTRACKED";
+                dom.statHandDetected.className = "text-neutral-500 font-bold";
+                dom.statGesture.textContent = "NONE";
+                dom.gestureBadge.className = "bg-black border border-white/20 text-neutral-500 px-3 py-1.5 font-mono text-[9px] uppercase font-bold tracking-widest text-center shadow-lg pointer-events-auto";
+                dom.gestureBadge.innerHTML = '<i class="fa-solid fa-user-slash mr-1"></i> WAIT_USER_LOCKED';
+                
+                dom.hudTelemetryPanel.className = "bg-black/90 border border-white/20 p-4 rounded-none white-border max-w-xs pointer-events-auto flex flex-col space-y-3";
+                dom.guideRotate.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+                dom.guideFist.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+                dom.guideOpen.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+                dom.guidePan.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+                return;
+            }
+
+            dom.statHandDetected.textContent = "LOCKED";
+            dom.statHandDetected.className = "text-white font-bold retro-glow animate-pulse";
+            dom.hudTelemetryPanel.className = "bg-black/90 border border-white/20 p-4 rounded-none white-border white-border-active max-w-xs pointer-events-auto flex flex-col space-y-3";
+
+            dom.guideRotate.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+            dom.guideFist.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+            dom.guideOpen.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+            dom.guidePan.className = "p-2 bg-neutral-950 border border-white/10 rounded-none flex flex-col items-center justify-center transition-colors min-h-[80px]";
+
+            switch (gesture) {
+                case 'CRUISING':
+                    dom.statGesture.textContent = "3D_CRUISE";
+                    dom.gestureBadge.className = "bg-neutral-900 border border-white text-white px-3 py-1.5 font-mono text-[9px] uppercase font-bold tracking-widest text-center shadow-lg pointer-events-auto retro-glow";
+                    dom.gestureBadge.innerHTML = '<i class="fa-solid fa-arrows-spin mr-1"></i> Relaxed Navigating';
+                    dom.guideRotate.className = "p-2 bg-neutral-900 border border-white rounded-none flex flex-col items-center transition-colors";
+                    break;
+                case 'PAN':
+                    dom.statGesture.textContent = "PAN_DRAG";
+                    dom.gestureBadge.className = "bg-white text-black px-3 py-1.5 font-mono text-[9px] uppercase font-bold tracking-widest text-center shadow-lg pointer-events-auto font-black";
+                    dom.gestureBadge.innerHTML = '<i class="fa-solid fa-up-down-left-right mr-1 animate-pulse"></i> Pinch Pan';
+                    dom.guidePan.className = "p-2 bg-white border border-white text-black rounded-none flex flex-col items-center transition-colors";
+                    break;
+                case 'FIST_AWAY':
+                    dom.statGesture.textContent = "FIST_OUT";
+                    dom.gestureBadge.className = "bg-neutral-950 border border-white/60 text-white px-3 py-1.5 font-mono text-[9px] uppercase font-bold tracking-widest text-center shadow-lg pointer-events-auto retro-glow";
+                    dom.gestureBadge.innerHTML = '<i class="fa-solid fa-hand-fist mr-1"></i> Continuous Zoom Out';
+                    dom.guideFist.className = "p-2 bg-neutral-900 border border-white rounded-none flex flex-col items-center transition-colors";
+                    break;
+                case 'OPEN_CLOSE':
+                    dom.statGesture.textContent = "STARFISH_IN";
+                    dom.gestureBadge.className = "bg-white text-black px-3 py-1.5 font-mono text-[9px] uppercase font-bold tracking-widest text-center shadow-lg pointer-events-auto font-black";
+                    dom.gestureBadge.innerHTML = '<i class="fa-solid fa-hand mr-1 animate-pulse"></i> Starfish Zoom In';
+                    dom.guideOpen.className = "p-2 bg-white border border-white text-black rounded-none flex flex-col items-center transition-colors";
+                    break;
+            }
+        }
+
+        let clock = new THREE.Clock();
+
+        // STREAMING_CHUNK: Looping Main Animation Framework
+        function animateLoop() {
+            requestAnimationFrame(animateLoop);
+
+            const elapsedTime = clock.getElapsedTime();
+
+            // 1. 五线谱波浪椭圆流体起伏 (同步周期保证平行，多层一起起伏保持立体厚度)
+            if (state.staffLines && state.staffLines.length > 0) {
+                state.staffLines.forEach(line => {
+                    const baseCount = line.offsets.length;
+                    for (let layerIndex = 0; layerIndex < line.layers.length; layerIndex++) {
+                        const layer = line.layers[layerIndex];
+                        const positions = line.meshes[layerIndex].geometry.attributes.position.array;
+                        
+                        for (let i = 0; i < baseCount; i++) {
+                            const offsetData = line.offsets[i];
+                            const theta = offsetData.theta;
+                            const waveY = offsetData.baseY + Math.sin(theta * 4.5 - elapsedTime * offsetData.speed + offsetData.yOffset) * 4.2;
+                            const x = Math.cos(theta) * offsetData.radius * 1.45 * layer.radiusScale;
+                            const z = Math.sin(theta) * offsetData.radius * 0.725 * layer.radiusScale;
+                            const y = waveY + layer.yOffset;
+
+                            positions[i * 3] = x;
+                            positions[i * 3 + 1] = y;
+                            positions[i * 3 + 2] = z;
+                        }
+                        line.meshes[layerIndex].geometry.attributes.position.needsUpdate = true;
+                    }
+                });
+            }
+
+            // 2. 核心粒子自转
+            if (mainGroup) {
+                mainGroup.rotation.y = elapsedTime * 0.022;
+            }
+
+            // 3. 应用旋转惯性速度并阻尼衰减
+            state.telemetry.targetTheta += state.telemetry.thetaVelocity;
+            state.telemetry.targetPhi += state.telemetry.phiVelocity;
+            state.telemetry.targetPhi = THREE.MathUtils.clamp(
+                state.telemetry.targetPhi,
+                state.limits.minPhi,
+                state.limits.maxPhi
+            );
+            state.telemetry.thetaVelocity *= state.telemetry.velocityDamping;
+            state.telemetry.phiVelocity *= state.telemetry.velocityDamping;
+
+            // 4. 更新 3D 相机
+            updateCameraPosition();
+
+            // 5. 在 FACE 模式下，将视频绘制到背景画布（固定背景、低饱和、噪点、镜像）
+            if (state.faceMode) {
+                drawFaceModeBackground();
+            }
+
+            // 6. 更新 HUD 参数
+            dom.statOrbitRadius.textContent = `${state.telemetry.radius.toFixed(1)}m`;
+            
+            let thetaDeg = (state.telemetry.theta * (180 / Math.PI)) % 360;
+            if (thetaDeg < 0) thetaDeg += 360;
+            dom.statCamAngleTheta.textContent = `${thetaDeg.toFixed(1)}°`;
+
+            let phiDeg = (state.telemetry.phi * (180 / Math.PI)) % 360;
+            dom.statCamAnglePhi.textContent = `${phiDeg.toFixed(1)}°`;
+
+            let rollDeg = (state.telemetry.roll * (180 / Math.PI)) % 360;
+            dom.statHandRoll.textContent = `${rollDeg.toFixed(1)}°`;
+
+            renderer.render(scene, camera3D);
+        }
+
+        dom.startBtn.addEventListener('click', () => {
+            initSynth();
+            
+            dom.loadingOverlay.classList.add('opacity-0');
+            setTimeout(() => {
+                dom.loadingOverlay.classList.add('hidden');
+            }, 550);
+        });
+
+        document.getElementById('reset-view-btn').addEventListener('click', () => {
+            state.telemetry.targetTheta = 0.8;
+            state.telemetry.targetPhi = Math.PI / 2.2; 
+            state.telemetry.targetRadius = 170;
+            state.telemetry.targetRoll = 0;
+            state.telemetry.thetaVelocity = 0;
+            state.telemetry.phiVelocity = 0;
+            state.telemetry.prevHandX = null;
+            state.telemetry.prevHandY = null;
+            state.telemetry.panPrevX = null;
+            state.telemetry.panPrevY = null;
+            if (mainGroup) mainGroup.position.set(0, 0, 0);
+        });
+
+        window.onload = function() {
+            initThreeEngine();
+            initMediaPipe();
+            initCameraSource();
+            animateLoop();
+        };
+    </script>
+</body>
+</html>
